@@ -215,6 +215,41 @@ class VerbaClient:
             resp = self._request(action, params=params)
             return self._check_xml_response(resp.content)
 
+    def _request_media(self, action: str, **params: Any) -> bytes:
+        """Execute a media request while rejecting XML API envelopes."""
+        try:
+            resp = self._request(action, params=params)
+            return self._check_media_response(resp)
+        except VerbaTokenExpiredError:
+            logger.debug("Token expired, re-authenticating and retrying")
+            self.authenticate()
+            resp = self._request(action, params=params)
+            return self._check_media_response(resp)
+
+    def _check_media_response(self, response: requests.Response) -> bytes:
+        """Return media bytes or raise for an XML API response."""
+        content = response.content
+        content_type = response.headers.get("Content-Type", "").lower()
+        media_type = content_type.partition(";")[0].strip()
+        declared_api_xml = media_type in {"application/xml", "text/xml"}
+        if not declared_api_xml and not content.lstrip().startswith(b"<"):
+            return content
+
+        if declared_api_xml:
+            self._check_xml_response(content)
+            raise VerbaAPIError(-1, "Expected media but received an API response")
+
+        try:
+            root = ET.fromstring(content)
+        except ET.ParseError:
+            return content
+
+        if root.find(".//Response") is None:
+            return content
+
+        self._check_xml_response(content)
+        raise VerbaAPIError(-1, "Expected media but received an API response")
+
     def _parse_xml(self, content: bytes) -> ET.Element:
         try:
             return ET.fromstring(content)
@@ -525,8 +560,7 @@ class VerbaClient:
             params["extension"] = extension
         if status:
             params["status"] = status
-        resp = self._request("GetMedia", params=params)
-        return resp.content
+        return self._request_media("GetMedia", **params)
 
     def get_media_encoded(
         self,
@@ -546,15 +580,13 @@ class VerbaClient:
             params["status"] = status
         if codec:
             params["format"] = codec
-        resp = self._request("GetMediaEncoded", params=params)
-        return resp.content
+        return self._request_media("GetMediaEncoded", **params)
 
     def get_media_live(self, *, extension: str, status: str = "ongoing") -> bytes:
         """Retrieve live media for an ongoing call."""
-        resp = self._request(
-            "GetMediaLive", params={"extension": extension, "status": status}
+        return self._request_media(
+            "GetMediaLive", extension=extension, status=status
         )
-        return resp.content
 
     def get_media_segment(
         self,
@@ -564,23 +596,22 @@ class VerbaClient:
         end_ms: int,
     ) -> bytes:
         """Retrieve an audio segment of a call between start_ms and end_ms."""
-        resp = self._request(
+        return self._request_media(
             "GetMediaSegment",
-            params={"ccdr_id": ccdr_id, "start": start_ms, "end": end_ms},
+            ccdr_id=ccdr_id,
+            start=start_ms,
+            end=end_ms,
         )
-        return resp.content
 
     def get_thumbnail(self, *, ccdr_id: str, position: int = 0) -> bytes:
         """Retrieve a video frame thumbnail from a video call."""
-        resp = self._request(
-            "GetThumbnail", params={"ccdr_id": ccdr_id, "position": position}
+        return self._request_media(
+            "GetThumbnail", ccdr_id=ccdr_id, position=position
         )
-        return resp.content
 
     def get_waveform(self, *, ccdr_id: str) -> bytes:
         """Retrieve the waveform image for a call."""
-        resp = self._request("GetWaveform", params={"ccdr_id": ccdr_id})
-        return resp.content
+        return self._request_media("GetWaveform", ccdr_id=ccdr_id)
 
     def put_media(self, *, media_data: bytes, **metadata: str) -> bool:
         """Upload a media file with metadata.

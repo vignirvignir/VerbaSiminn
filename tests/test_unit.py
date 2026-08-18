@@ -971,6 +971,78 @@ class TestMediaCalls:
         assert data == b"encoded-audio"
 
     @responses.activate
+    def test_get_media_encoded_raises_call_not_found_from_xml(self, client):
+        responses.add(
+            responses.GET,
+            f"{BASE_URL}/api",
+            body=_error_body(-50, "No call found where ccdr_id=missing"),
+            status=200,
+            content_type="text/xml;charset=UTF-8",
+        )
+
+        with pytest.raises(VerbaCallNotFoundError) as exc_info:
+            client.get_media_encoded(ccdr_id="missing", codec="mp3")
+
+        assert exc_info.value.code == -50
+
+    @responses.activate
+    def test_get_media_encoded_raises_media_not_found_from_xml(self, client):
+        responses.add(
+            responses.GET,
+            f"{BASE_URL}/api",
+            body=_error_body(-70, "No media found"),
+            status=200,
+            content_type="text/xml;charset=UTF-8",
+        )
+
+        with pytest.raises(VerbaMediaNotFoundError) as exc_info:
+            client.get_media_encoded(ccdr_id="missing", codec="mp3")
+
+        assert exc_info.value.code == -70
+
+    @responses.activate
+    def test_get_media_encoded_detects_xml_without_content_type(self, client):
+        responses.add(
+            responses.GET,
+            f"{BASE_URL}/api",
+            body=_error_body(-50, "No call found"),
+            status=200,
+            content_type="application/octet-stream",
+        )
+
+        with pytest.raises(VerbaCallNotFoundError):
+            client.get_media_encoded(ccdr_id="missing", codec="mp3")
+
+    @responses.activate
+    def test_get_media_encoded_reauthenticates_on_xml_token_expiry(self, client):
+        responses.add(
+            responses.GET,
+            f"{BASE_URL}/api",
+            body=_error_body(-43, "Token expired"),
+            status=200,
+            content_type="text/xml;charset=UTF-8",
+        )
+        responses.add(
+            responses.GET,
+            f"{BASE_URL}/api",
+            body=TOKEN_RESPONSE,
+            status=200,
+            content_type="text/xml;charset=UTF-8",
+        )
+        responses.add(
+            responses.GET,
+            f"{BASE_URL}/api",
+            body=b"encoded-audio",
+            status=200,
+            content_type="audio/mpeg",
+        )
+
+        data = client.get_media_encoded(ccdr_id="call-001", codec="mp3")
+
+        assert data == b"encoded-audio"
+        assert len(responses.calls) == 3
+
+    @responses.activate
     def test_get_media_segment(self, client):
         responses.add(
             responses.GET,
